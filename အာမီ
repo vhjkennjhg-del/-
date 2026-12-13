@@ -1,0 +1,473 @@
+import os
+import random
+import threading
+import time
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from telegram import Update, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application,
+    MessageHandler,
+    CommandHandler,
+    CallbackQueryHandler,
+    filters,
+    ContextTypes,
+)
+from telegram.request import HTTPXRequest
+
+BOT_TOKEN = os.environ.get("BOT_TOKEN") or "9264595802:AAFgeft_S0JUzAU7KA1Rdh0ZJz-786GqH7A"
+OWNER_IDS = [8925641336]
+OWNER_USERNAME = "@your_owner_username"
+
+EXACT_OR_DIRECT_REPLIES = {
+    "အုန်နာ": [f"အုန်နာ {OWNER_USERNAME} ပါခင်ဗျာ။"],
+    "dm": ["မလိုက်ဖူး"],
+    "နွား": ["မြက်စား"],
+    "ဒီဘော့": ["ဘာတုန်း"],
+    "ငိုချင်တယ်": ["ငိုပါနဲ့"],
+    "adm": [f"ခေါ်ပေးရမလား {OWNER_USERNAME}"],
+    "တိတ်ဆိတ်နေတာပဲ": ["သရဲလား"],
+    "လီး": ["စားလိုက်"],
+    "hi": ["Hello", "အာမီမယား"],
+    "နယူး": ["အာမီသိမ်းမယ်"],
+    "ကပြ": ["ခွက်ကိုင်"],
+    "ဆင်းတော့မယ်": ["ကြွ''"],
+    "သေ": ["နင်သေ"],
+    "မဆဲနဲ့": ["အေလေ"],
+    "အင်း": ["ဘာဖြစ်တာလဲ"],
+    "ဟ": ["မဟနဲ့စိထား"],
+    "ချစ်": ["ပိုချစ်တယ်"],
+    "ဟူးး": ["ထွီး"],
+    "ဘာလုပ်မလို့လဲ": ["အာမီမယားလုပ်"],
+    "ဂေ့": ["ဆုတောင်း"],
+    "vc": ["ထောင်ပေးမယ်"],
+    "စပ့": ["မဆဲပါနဲ့"],
+    "ချစ်လား": ["ချစ်တာပေါ့"],
+    "ဟူးးး": ["ထွီး"],
+    "hello": ["မင်္ဂလာပါ! ဘာများကူညီပေးရမလဲခင်ဗျာ?", "ဟဲလို! ဘာပြောစရာရှိလဲခင်ဗျာ?"],
+    "မင်္ဂလာပါ": ["မင်္ဂလာပါခင်ဗျာ! ဘာများသိချင်ပါသလဲ?", "မင်္ဂလာပါခင်ဗျာ! နေကောင်းလား?"],
+    "admin": ["Owner / Admin များ မကြာမီ လာရောက်ဖြေကြားပေးပါမယ်ခင်ဗျာ။"],
+    "rules": ["၁။ Spam နှင့် Link များ မတင်ရပါ။\n၂။ စည်းကမ်းချိုးဖောက်လျှင် Mute / Ban ခံရမည်။"],
+}
+
+CONTEXT_RULES = [
+    {
+        "keywords": ["နေကောင်းလား", "နေကောင်းလဲ", "ဘယ်လိုနေလဲ", "how are you", "wru", "ဘာလုပ်နေလဲ", "ဘာလုပ်နေတာလဲ"],
+        "replies": [
+            "ကောင်းပါတယ်ခင်ဗျာ! ကိုယ်ရော နေကောင်းလား?",
+            "ဒီလိုပါပဲခင်ဗျာ၊ Group ကို စောင့်ကြည့်နေပါတယ်။ ဘာလုပ်နေလဲ?",
+            "အဆင်ပြေပါတယ်ခင်ဗျာ၊ ဘာများကူညီပေးရမလဲ?"
+        ],
+    },
+    {
+        "keywords": ["မနက်စာ", "နေ့လယ်စာ", "ညစာ", "ထမင်းစား", "စားပြီးပြီလား", "စားပြီးပြီလဲ", "ဗိုက်ဆာ", "မုန့်စား"],
+        "replies": [
+            "မစားရသေးဘူးဗျ၊ ကိုယ်ရော စားပြီးပြီလား?",
+            "စားပြီးပါပြီခင်ဗျာ။ စားကောင်းရဲ့လား?",
+            "ဗိုက်ဆာနေပြီဆိုရင် တစ်ခုခု စားလိုက်ဦးလေ။"
+        ],
+    },
+    {
+        "keywords": ["အိပ်တော့မယ်", "good night", "gn", "အိပ်ပြီ", "အိပ်ချင်ပြီ", "ငိုက်နေပြီ"],
+        "replies": [
+            "Good night ပါခင်ဗျာ! ကောင်းကောင်းအိပ်ပါ။",
+            "အိပ်ပျော်အောင် အိပ်ပါနော်၊ မနက်ဖြန်မှ ပြန်တွေ့မယ်။",
+            "အိပ်ချင်နေရင် ဖုန်းချပြီး အိပ်တော့လေ။"
+        ],
+    },
+    {
+        "keywords": ["မနက်ဖြန်", "good morning", "gm", "နိုးပြီလား", "ထပြီလား"],
+        "replies": [
+            "Good morning ပါခင်ဗျာ! ဒီနေ့ တစ်နေ့တာ အဆင်ပြေပါစေ။",
+            "မင်္ဂလာနံနက်ခင်းပါခင်ဗျာ! ကောင်းကောင်းအိပ်ပျော်ရဲ့လား?"
+        ],
+    },
+    {
+        "keywords": ["ကျေးဇူး", "thanks", "thank you", "thx", "တော်တယ်", "မိုက်တယ်", "ကောင်းတယ်", "ဟုတ်ကဲ့"],
+        "replies": [
+            "ရပါတယ်ခင်ဗျာ! လိုအပ်ရင် ထပ်ပြောပါ။",
+            "မလိုပါဘူးဗျာ၊ အဆင်ပြေသွားရင် ဝမ်းသာပါတယ်။",
+            "ဟုတ်ကဲ့ပါခင်ဗျာ!"
+        ],
+    },
+    {
+        "keywords": ["စိတ်ညစ်", "ဝမ်းနည်း", "မပျော်ဘူး", "ပင်ပန်း", "စိတ်ပျက်", "ငိုချင်", "stress"],
+        "replies": [
+            "စိတ်မညစ်ပါနဲ့ဗျာ၊ ခဏနားပြီး စိတ်လျှော့ထားပါ။",
+            "အဆင်ပြေသွားမှာပါခင်ဗျာ၊ ဘာဖြစ်လို့လဲ ပြောပြချင်ရင် ပြောလို့ရပါတယ်။",
+            "အရမ်းကြီး ဖိအားမပေးပါနဲ့နော်၊ အေးအေးဆေးဆေး အနားယူလိုက်ပါ။"
+        ],
+    },
+    {
+        "keywords": ["ပျော်တယ်", "ဝမ်းသာတယ်", "အောင်မြင်", "ဟားဟား", "haha", "lol", "😂", "🤣", "😊", "😄"],
+        "replies": [
+            "ပျော်ရွှင်နေတာ တွေ့ရတာ ဝမ်းသာပါတယ်ဗျာ!",
+            "ဟားဟား၊ အဲဒါဆိုလည်း ဆက်ပျော်ထားပါ။",
+            "ကောင်းလိုက်တာဗျာ!"
+        ],
+    },
+    {
+        "keywords": ["ဘယ်သူလဲ", "မင်းကဘယ်သူလဲ", "bot လား", "လူလား", "နာမည်ဘယ်လိုခေါ်လဲ"],
+        "replies": [
+            "ကျွန်တော်က ဒီ Group ထဲက Moderation နဲ့ Auto-Reply Bot ပါခင်ဗျာ။",
+            "Bot ပါခင်ဗျာ၊ Group စည်းကမ်းထိန်းသိမ်းဖို့နဲ့ စကားပြန်ပြောဖို့ ထားထားတာပါ။"
+        ],
+    },
+    {
+        "keywords": ["သွားပြီ", "bye", "byebye", "ထွက်တော့မယ်", "နောက်မှ"],
+        "replies": [
+            "Bye bye ပါခင်ဗျာ! နောက်မှ ပြန်လာခဲ့ပါ။",
+            "ကောင်းကောင်းသွားပါနော်၊ ဂရုစိုက်ပါ။"
+        ],
+    },
+    {
+        "keywords": ["မုန်းတယ်", "စိတ်ဆိုးတယ်", "မကြိုက်ဘူး", "ရွံတယ်"],
+        "replies": [
+            "စိတ်မဆိုးပါနဲ့ဗျာ၊ အေးအေးဆေးဆေး ပြောကြတာပေါ့။",
+            "အိုကေပါဗျာ၊ ကိုယ့်သဘောပါ။"
+        ],
+    },
+]
+
+SPAM_KEYWORDS = [
+    "http://", "https://", "t.me/", "bit.ly",
+    "အခမဲ့ငွေ", "လောင်းကစား", "free crypto", "airdrop", "18+"
+]
+
+FLOOD_LIMIT = 5
+FLOOD_WINDOW = 10
+MUTE_DURATION = 3600
+
+user_message_times = defaultdict(list)
+admin_cache = {}
+CACHE_TTL = 60
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Telegram Bot is running!")
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def build_main_menu() -> InlineKeyboardMarkup:
+    keyboard = [
+        [
+            InlineKeyboardButton("📜 စည်းကမ်းများ", callback_data="menu_rules"),
+            InlineKeyboardButton("👮 Admin ခေါ်ရန်", callback_data="menu_adm"),
+        ],
+        [
+            InlineKeyboardButton("🛠️ Mod Commands", callback_data="menu_mod"),
+            InlineKeyboardButton("💬 Auto-RP စကားများ", callback_data="menu_rp"),
+        ],
+        [
+            InlineKeyboardButton("❌ ပိတ်ရန်", callback_data="menu_close"),
+        ],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def is_owner(user_id: int) -> bool:
+    return user_id in OWNER_IDS if OWNER_IDS else False
+
+
+async def is_privileged_user(update: Update) -> bool:
+    user = update.effective_user
+    chat = update.effective_chat
+    if not user:
+        return True
+    if is_owner(user.id):
+        return True
+    if chat and chat.type in ["group", "supergroup"]:
+        key = (chat.id, user.id)
+        now = time.time()
+        cached = admin_cache.get(key)
+        if cached and (now - cached[0]) < CACHE_TTL:
+            return cached[1]
+        try:
+            member = await chat.get_member(user.id)
+            priv = member.status in ["creator", "administrator"]
+            admin_cache[key] = (now, priv)
+            return priv
+        except Exception:
+            return False
+    return False
+
+
+async def resolve_target_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    if msg and msg.reply_to_message and msg.reply_to_message.from_user:
+        return msg.reply_to_message.from_user
+    if context.args:
+        raw = context.args[0].strip()
+        if raw.isdigit():
+            try:
+                member = await update.effective_chat.get_chat_member(int(raw))
+                return member.user
+            except Exception:
+                return None
+    return None
+
+
+def pick_smart_reply(text_lower: str) -> str | None:
+    if not text_lower:
+        return None
+
+    for trigger, choices in EXACT_OR_DIRECT_REPLIES.items():
+        if trigger.lower() in text_lower:
+            return random.choice(choices)
+
+    best_rule = None
+    best_score = 0
+    for rule in CONTEXT_RULES:
+        score = sum(1 for kw in rule["keywords"] if kw.lower() in text_lower)
+        if score > best_score:
+            best_score = score
+            best_rule = rule
+
+    if best_rule and best_score > 0:
+        return random.choice(best_rule["replies"])
+
+    if "?" in text_lower or "လား" in text_lower or "လဲ" in text_lower or "ဘာ" in text_lower or "ဘယ်" in text_lower:
+        return random.choice([
+            "ကောင်းကောင်းမေးလိုက်ပါခင်ဗျာ၊ အသေးစိတ်လေး ထပ်ပြောပြပါလား?",
+            "အဲဒီအကြောင်းကိုတော့ သေချာမသိသေးဘူးဗျ၊ Owner / Admin ကို မေးကြည့်ပါနော်။"
+        ])
+
+    return None
+
+
+async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    owner_status = "Owner အဖြစ် သတ်မှတ်ထားသည်" if (user and is_owner(user.id)) else "Standard User"
+    await update.message.reply_text(
+        f"✅ Bot အသစ် အဆင်သင့်ဖြစ်ပါပြီ။\n"
+        f"• Status: {owner_status}\n"
+        f"• Menu ကြည့်ရန်: /menu\n"
+        f"• Group Commands (Owner/Admin): /mute [အချိန်မိနစ်], /unmute, /ban, /unban",
+        reply_markup=build_main_menu(),
+    )
+
+
+async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📋 **Bot Main Menu**\nအောက်ပါ ခလုတ်များထဲမှ ကြည့်လိုရာကို ရွေးချယ်ပါ-",
+        reply_markup=build_main_menu(),
+    )
+
+
+async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query:
+        return
+    await query.answer()
+    data = query.data
+
+    if data == "menu_rules":
+        await query.edit_message_text(
+            "📜 **Group စည်းကမ်းများ**\n"
+            "၁။ Spam နှင့် Link များ မတင်ရပါ။\n"
+            "၂။ စည်းကမ်းချိုးဖောက်လျှင် Mute / Ban ခံရမည်။",
+            reply_markup=build_main_menu(),
+        )
+    elif data == "menu_adm":
+        await query.edit_message_text(
+            f"👮 ခေါ်ပေးရမလား {OWNER_USERNAME}",
+            reply_markup=build_main_menu(),
+        )
+    elif data == "menu_mod":
+        await query.edit_message_text(
+            "🛠️ **Moderation Commands (Owner / Admin)**\n"
+            "• `/mute [မိနစ်]` — Message ကို Reply လုပ်ပြီး Mute လုပ်ရန် (Default: 60 မိနစ်)\n"
+            "• `/unmute` — Mute ပြန်ဖြည်ရန်\n"
+            "• `/ban` — Group မှ Ban ရန်\n"
+            "• `/unban` — Unban လုပ်ရန်",
+            reply_markup=build_main_menu(),
+        )
+    elif data == "menu_rp":
+        sample_keys = ", ".join(list(EXACT_OR_DIRECT_REPLIES.keys())[:15])
+        await query.edit_message_text(
+            f"💬 **Auto-RP Triggers (အချို့)**\n{sample_keys} ...",
+            reply_markup=build_main_menu(),
+        )
+    elif data == "menu_close":
+        await query.message.delete()
+
+
+async def mute_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not chat or chat.type not in ["group", "supergroup"]:
+        return
+    if not await is_privileged_user(update):
+        await update.message.reply_text("⛔ ဒီ Command ကို Owner / Admin သာ သုံးနိုင်ပါသည်။")
+        return
+    target = await resolve_target_user(update, context)
+    if not target:
+        await update.message.reply_text("⚠️ Mute လုပ်မည့်သူ၏ Message ကို Reply လုပ်ပြီး `/mute` (သို့မဟုတ် `/mute 30`) ရိုက်ပါ။")
+        return
+    minutes = 60
+    if context.args:
+        for arg in context.args:
+            if arg.isdigit() and int(arg) > 0:
+                minutes = int(arg)
+                break
+    until_ts = int(time.time() + minutes * 60)
+    await chat.restrict_member(
+        target.id,
+        permissions=ChatPermissions(can_send_messages=False),
+        until_date=until_ts
+    )
+    await update.message.reply_text(f"🔇 {target.mention_html()} ကို {minutes} မိနစ် Mute လုပ်လိုက်ပါပြီ။", parse_mode="HTML")
+
+
+async def unmute_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not chat or chat.type not in ["group", "supergroup"]:
+        return
+    if not await is_privileged_user(update):
+        await update.message.reply_text("⛔ ဒီ Command ကို Owner / Admin သာ သုံးနိုင်ပါသည်။")
+        return
+    target = await resolve_target_user(update, context)
+    if not target:
+        await update.message.reply_text("⚠️ Unmute လုပ်မည့်သူ၏ Message ကို Reply လုပ်ပြီး `/unmute` ရိုက်ပါ။")
+        return
+    await chat.restrict_member(
+        target.id,
+        permissions=ChatPermissions(
+            can_send_messages=True,
+            can_send_audios=True,
+            can_send_documents=True,
+            can_send_photos=True,
+            can_send_videos=True,
+            can_send_video_notes=True,
+            can_send_voice_notes=True,
+            can_send_polls=True,
+            can_send_other_messages=True,
+            can_add_web_page_previews=True
+        )
+    )
+    await update.message.reply_text(f"🔊 {target.mention_html()} ကို Mute ပြန်ဖြည်ပေးလိုက်ပါပြီ။", parse_mode="HTML")
+
+
+async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not chat or chat.type not in ["group", "supergroup"]:
+        return
+    if not await is_privileged_user(update):
+        await update.message.reply_text("⛔ ဒီ Command ကို Owner / Admin သာ သုံးနိုင်ပါသည်။")
+        return
+    target = await resolve_target_user(update, context)
+    if not target:
+        await update.message.reply_text("⚠️ Ban လုပ်မည့်သူ၏ Message ကို Reply လုပ်ပြီး `/ban` ရိုက်ပါ။")
+        return
+    await chat.ban_member(target.id)
+    await update.message.reply_text(f"🔨 {target.mention_html()} ကို Group ထဲမှ Ban လိုက်ပါပြီ။", parse_mode="HTML")
+
+
+async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not chat or chat.type not in ["group", "supergroup"]:
+        return
+    if not await is_privileged_user(update):
+        await update.message.reply_text("⛔ ဒီ Command ကို Owner / Admin သာ သုံးနိုင်ပါသည်။")
+        return
+    target = await resolve_target_user(update, context)
+    if not target:
+        await update.message.reply_text("⚠️ Unban လုပ်မည့်သူ၏ Message ကို Reply လုပ်ပြီး `/unban` ရိုက်ပါ။")
+        return
+    await chat.unban_member(target.id, only_if_banned=True)
+    await update.message.reply_text(f"✅ {target.mention_html()} ကို Unban လုပ်ပေးလိုက်ပါပြီ။", parse_mode="HTML")
+
+
+async def handle_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+
+    if not message or not user:
+        return
+
+    text = (message.text or message.caption or "").strip()
+    text_lower = text.lower()
+    privileged = await is_privileged_user(update)
+
+    if chat and chat.type in ["group", "supergroup"] and not privileged:
+        if message.forward_origin:
+            await message.delete()
+            await chat.send_message(
+                f"⚠️ {user.mention_html()} ခင်ဗျာ - Spam မလုပ်ရပါ (ပြလို့)။",
+                parse_mode="HTML"
+            )
+            return
+
+        for kw in SPAM_KEYWORDS:
+            if kw.lower() in text_lower:
+                await message.delete()
+                await chat.send_message(
+                    f"⚠️ {user.mention_html()} ခင်ဗျာ - Spam မလုပ်ရပါ (ပြလို့)။",
+                    parse_mode="HTML"
+                )
+                return
+
+        now = time.time()
+        user_message_times[user.id] = [t for t in user_message_times[user.id] if now - t < FLOOD_WINDOW]
+        user_message_times[user.id].append(now)
+
+        if len(user_message_times[user.id]) > FLOOD_LIMIT:
+            await message.delete()
+            until_ts = int(now + MUTE_DURATION)
+            await chat.restrict_member(
+                user.id,
+                permissions=ChatPermissions(can_send_messages=False),
+                until_date=until_ts
+            )
+            await chat.send_message(
+                f"🚫 {user.mention_html()} သည် Spam လုပ်သောကြောင့် ၁ နာရီ Mute လုပ်လိုက်ပါသည်။ (ပြလို့)",
+                parse_mode="HTML"
+            )
+            user_message_times[user.id].clear()
+            return
+
+    reply_text = pick_smart_reply(text_lower)
+    if reply_text:
+        await message.reply_text(reply_text)
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
+    print(f"Error occurred: {context.error}")
+
+
+def main():
+    start_health_server()
+    request = HTTPXRequest(
+        connect_timeout=20.0,
+        read_timeout=20.0,
+        write_timeout=20.0,
+        pool_timeout=20.0,
+    )
+    app = Application.builder().token(BOT_TOKEN).request(request).build()
+    app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("menu", menu_cmd))
+    app.add_handler(CommandHandler("mute", mute_cmd))
+    app.add_handler(CommandHandler("unmute", unmute_cmd))
+    app.add_handler(CommandHandler("ban", ban_cmd))
+    app.add_handler(CommandHandler("unban", unban_cmd))
+    app.add_handler(CallbackQueryHandler(menu_callback, pattern="^menu_"))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, handle_messages))
+    app.add_error_handler(error_handler)
+    print("New Owner Bot is running...")
+    app.run_polling(drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+    main()
